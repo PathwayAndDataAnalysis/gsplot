@@ -188,6 +188,26 @@ def _parse_cluster_mapping_json(raw_text: str) -> Dict[str, Any]:
 from google import genai
 from google.genai import types
 
+
+def default_cluster_name(cid: int) -> str:
+    # Clustering algorithms use zero-based IDs; display names start at one.
+    return f"Cluster {int(cid) + 1}"
+
+
+def _only_placeholder_names(summary: dict) -> bool:
+    """Recognize empty summaries and obvious simulated S1/G1-style names."""
+    patterns = {
+        "top_gene_sets": r"(?:S|SET|GENE[_ -]?SET)[_ -]?\d+",
+        "top_genes": r"(?:G|GENE)[_ -]?\d+",
+    }
+    return all(
+        re.fullmatch(pattern, str(name).strip(), re.IGNORECASE)
+        for field, pattern in patterns.items()
+        for name in (summary.get(field) or [])
+        if str(name).strip()
+    )
+
+
 def label_clusters_with_llm(
     summaries: Dict[int, dict],
     cache_obj: Any = None,
@@ -197,7 +217,24 @@ def label_clusters_with_llm(
     if not summaries:
         return {}
 
-    cache_key = f"cluster_names:{_stable_hash(summaries)}:{model}:{max_name_words}"
+    name_by_id = {int(cid): default_cluster_name(cid) for cid in summaries}
+    items = []
+    for cid, s in summaries.items():
+        # These inputs cannot justify a biological label, regardless of LLM output.
+        if _only_placeholder_names(s):
+            continue
+        items.append({
+            "clusterID": int(cid),
+            "fallback_name": default_cluster_name(cid),
+            "size": int(s.get("size", 0)),
+            "top_gene_sets": (s.get("top_gene_sets") or [])[:8],
+            "top_genes": (s.get("top_genes") or [])[:12],
+        })
+    if not items:
+        return name_by_id
+
+    # Version the prompt policy so previously invented labels are not reused.
+    cache_key = f"cluster_names:v2:{_stable_hash(summaries)}:{model}:{max_name_words}"
     if cache_obj is not None:
         cached = cache_obj.get(cache_key)
         if cached:
@@ -211,22 +248,24 @@ def label_clusters_with_llm(
             if isinstance(cached, dict):
                 return {int(k): v for k, v in cached.items()}
 
-    items = []
-    for cid, s in summaries.items():
-        items.append({
-            "clusterID": int(cid),
-            "size": int(s.get("size", 0)),
-            "top_gene_sets": (s.get("top_gene_sets") or [])[:8],
-            "top_genes": (s.get("top_genes") or [])[:12],
-        })
-
     instructions = (
         "You are naming biological gene-set clusters.\n"
         "Return ONLY valid JSON mapping clusterID (int or string) -> short_name (string).\n"
-        f"Rules:\n"
-        f"- short_name max {max_name_words} words\n"
-        f"- do not include the word 'Cluster'\n"
-        f"- if uncertain, use a neutral pathway-style name (e.g., 'Immune signaling').\n"
+        "Rules:\n"
+        "- Assess each cluster independently using only top_gene_sets and top_genes.\n"
+        "- Use a biological name only when those inputs clearly support a coherent, "
+        "recognizable biological theme. Do not invent functions or pathways.\n"
+        "- Opaque, arbitrary, synthetic, or unrecognized identifiers (e.g., gene sets "
+        "S1, S2, S3 and genes G1, G2, G3) do not provide biological evidence. "
+        "Do not infer a theme from clusterID, size, or identifier numbering.\n"
+        "- If the evidence is insufficient, ambiguous, conflicting, or uncertain, "
+        "return the supplied fallback_name exactly (e.g., 'Cluster 1').\n"
+        "- Never substitute generic guesses such as 'Biological Signaling Pathway', "
+        "'Gene Expression Regulation', 'Immune signaling', or 'Unknown pathway' "
+        "for an unsupported interpretation. Use fallback_name instead.\n"
+        f"- Biological names must have at most {max_name_words} words and must not "
+        "include the word 'Cluster'. The exact fallback_name is exempt from this limit.\n"
+        "- Include every input clusterID and no extra IDs.\n"
     )
 
     user_input = (
@@ -302,6 +341,7 @@ def label_clusters_with_llm(
                     model=model,
                     contents=repair_prompt,
                     config=types.GenerateContentConfig(
+                        system_instruction=instructions,
                         response_mime_type="application/json",
                         max_output_tokens=max_out,
                     ),
@@ -317,21 +357,25 @@ def label_clusters_with_llm(
 
         parsed = _generate_and_parse(genai.Client(api_key=api_key))
 
-        name_by_id: Dict[int, str] = {}
+        requested_ids = {item["clusterID"] for item in items}
         for k, v in parsed.items():
             try:
                 cid = int(k)
             except Exception:
                 continue
+            if cid not in requested_ids:
+                continue
             if isinstance(v, str) and v.strip():
-                name_by_id[cid] = _clip(v)
-            else:
-                name_by_id[cid] = "Unknown pathway"
+                name_by_id[cid] = (
+                    default_cluster_name(cid)
+                    if v.strip() == default_cluster_name(cid)
+                    else _clip(v)
+                )
         llm_success = True
 
     except Exception as e:
         print("LLM labeling FAILED:", type(e).__name__, str(e))
-        name_by_id = {int(cid): f"Pathway {int(cid)}" for cid in summaries.keys()}
+        name_by_id = {int(cid): default_cluster_name(cid) for cid in summaries}
 
     if cache_obj is not None and llm_success:
         try:

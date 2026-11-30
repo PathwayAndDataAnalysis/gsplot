@@ -1155,7 +1155,7 @@
               sumX: 0,
               sumY: 0,
               n: 0,
-              label: labels[i] ?? `Cluster ${c}`,
+              label: labels[i] ?? `Cluster ${c + 1}`,
               pos: 0,
               neg: 0,
               bestQValue: Infinity,
@@ -1201,7 +1201,7 @@
               cid,
               x: c.sumX / c.n,
               y: c.sumY / c.n,
-              text: String(c.label || `Cluster ${cid}`).trim(),
+              text: String(c.label || `Cluster ${cid + 1}`).trim(),
               direction: dominantDirection,
             };
           });

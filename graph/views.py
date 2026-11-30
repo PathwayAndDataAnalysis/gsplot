@@ -10,6 +10,7 @@ except ImportError:
     hdbscan = None
 from .cluster_labeling import (
     build_cluster_summaries,
+    default_cluster_name,
     label_clusters_with_llm,
 )
 from django.http import JsonResponse, FileResponse
@@ -298,7 +299,7 @@ def cluster_only_view(request):
             except Exception:
                 cid = -1
             cluster_ids.append(cid)
-            cluster_labels.append("" if cid == -1 else name_by_id.get(cid, "Unknown pathway"))
+            cluster_labels.append("" if cid == -1 else name_by_id.get(cid, default_cluster_name(cid)))
 
         return JsonResponse({
             "cluster_ids": cluster_ids,
@@ -549,7 +550,7 @@ def gene_input_view(request):
                         cid = int(p.get("clusterID", -1))
                     except Exception:
                         cid = -1
-                    p["clusterLabel"] = "" if cid == -1 else name_by_id.get(cid, "Unknown pathway")
+                    p["clusterLabel"] = "" if cid == -1 else name_by_id.get(cid, default_cluster_name(cid))
             else:
                 for p in data:
                     p["clusterID"] = -1
@@ -828,7 +829,7 @@ def gene_input_view2(request):
                         cid = int(p.get("clusterID", -1))
                     except Exception:
                         cid = -1
-                    p["clusterLabel"] = "" if cid == -1 else name_by_id.get(cid, "Unknown pathway")
+                    p["clusterLabel"] = "" if cid == -1 else name_by_id.get(cid, default_cluster_name(cid))
             else:
                 for p in data:
                     p["clusterID"] = -1
@@ -1118,7 +1119,7 @@ def scored_genes_view(request):
                         cid = int(p.get("clusterID", -1))
                     except Exception:
                         cid = -1
-                    p["clusterLabel"] = "" if cid == -1 else name_by_id.get(cid, "Unknown pathway")
+                    p["clusterLabel"] = "" if cid == -1 else name_by_id.get(cid, default_cluster_name(cid))
             else:
                 for p in graph_data:
                     p["clusterID"] = -1
